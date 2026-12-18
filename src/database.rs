@@ -29,7 +29,7 @@ fn path_as_key(path: &Path) -> Option<IVec> {
 fn path_from_key<K: AsRef<[u8]>>(key_bytes: K) -> Option<PathBuf> {
     std::str::from_utf8(key_bytes.as_ref())
         .ok()
-        .and_then(|s| PathBuf::try_from(s).ok())
+        .map(PathBuf::from)
 }
 
 /// DB contains facts about fingerprints, either that they are valid
