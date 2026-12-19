@@ -192,7 +192,18 @@ fn run(cli: &Cli) -> Result<Vec<Finding>, FimblError> {
                 Some(exe) => exe.clone(),
                 None => std::env::current_exe()?,
             };
-            let watch = manifest.paths();
+            for path in [&exe, &dir] {
+                if !units::unit_safe(path) {
+                    return Err(FimblError::UnitUnsafe(path.clone()));
+                }
+            }
+            let (watch, skipped) = units::partition(manifest.paths());
+            for path in &skipped {
+                eprintln!(
+                    "fimbl: warning: not watching {}: its name cannot go in a unit file",
+                    escape::escape(path.as_os_str())
+                );
+            }
             let unit = match kind {
                 UnitKind::Launchd => units::launchd(&exe, &dir, *interval, &watch),
                 UnitKind::SystemdService => units::systemd_service(&exe, &dir),

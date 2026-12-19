@@ -21,6 +21,8 @@ pub enum FimblError {
     },
     #[error("cannot find the home directory (HOME is not set)")]
     NoHome,
+    #[error("{} contains a control character or invalid UTF-8, so it cannot go in a unit file", crate::escape::escape(.0.as_os_str()))]
+    UnitUnsafe(PathBuf),
     #[error("{0}")]
     Io(#[from] io::Error),
 }

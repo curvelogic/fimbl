@@ -322,3 +322,54 @@ fn legacy_database_gets_a_note() {
     let r = t.fimbl(&["list"]).expect(0);
     assert!(r.stderr().contains("fimbl 0.1"), "{}", r.stderr());
 }
+
+#[test]
+fn print_unit_refuses_names_that_could_inject_directives() {
+    let t = Scratch::new();
+    fs::create_dir(t.path("watched")).unwrap();
+    let ok = t.write("watched/ok", "x");
+    t.write("watched/a\nUnit=evil.service", "x");
+    t.write("watched/b\x1b[0m", "x");
+    t.fimbl(&["add", "watched"]).expect(0);
+    for kind in [
+        "launchd",
+        "systemd-path",
+        "systemd-service",
+        "systemd-timer",
+    ] {
+        let r = t.fimbl(&["print-unit", kind]).expect(0);
+        let out = r.stdout();
+        assert!(!out.contains("evil"), "{kind}: {out}");
+        assert!(!out.contains('\x1b'), "{kind}: {out}");
+        if kind == "launchd" || kind == "systemd-path" {
+            assert!(out.contains(s(&ok)), "{kind}: {out}");
+            assert_eq!(r.stderr().matches("warning: not watching").count(), 2);
+        }
+    }
+}
+
+#[test]
+fn print_unit_refuses_an_unsafe_database_or_exe() {
+    let t = Scratch::new();
+    let r = t
+        .fimbl(&[
+            "print-unit",
+            "systemd-service",
+            "--exe",
+            "/bin/x\nExecStartPre=/bin/evil",
+        ])
+        .expect(2);
+    assert!(r.stdout().is_empty());
+    assert!(
+        r.stderr().contains("cannot go in a unit file"),
+        "{}",
+        r.stderr()
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_fimbl"))
+        .args(["--database", "/tmp/fimbl\nevil", "print-unit", "launchd"])
+        .env_remove("FIMBL_DB")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+}

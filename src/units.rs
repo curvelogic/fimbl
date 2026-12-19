@@ -6,6 +6,20 @@ use std::path::{Path, PathBuf};
 
 pub const LAUNCHD_LABEL: &str = "io.github.curvelogic.fimbl";
 
+/// True if `path` can be written into a unit or plist exactly: valid
+/// UTF-8 with no control characters. A newline in a file name could
+/// otherwise add directives to a systemd unit, and other control
+/// characters make a plist invalid.
+pub fn unit_safe(path: &Path) -> bool {
+    path.to_str()
+        .is_some_and(|s| !s.chars().any(char::is_control))
+}
+
+/// Split paths into those that can go into a unit and those that cannot.
+pub fn partition(paths: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    paths.into_iter().partition(|p| unit_safe(p))
+}
+
 /// The command a scheduled check runs.
 fn command(exe: &Path, database: &Path) -> Vec<String> {
     vec![
@@ -124,6 +138,19 @@ pub fn systemd_path(watch: &[PathBuf]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsafe_paths_are_detected() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        assert!(unit_safe(Path::new("/home/u/my file")));
+        assert!(!unit_safe(Path::new("/a\nUnit=evil.service")));
+        assert!(!unit_safe(Path::new("/a\x1b[0m")));
+        assert!(!unit_safe(Path::new(OsStr::from_bytes(b"/bad\xff"))));
+        let (safe, skipped) = partition(vec![PathBuf::from("/ok"), PathBuf::from("/x\ny")]);
+        assert_eq!(safe, [PathBuf::from("/ok")]);
+        assert_eq!(skipped, [PathBuf::from("/x\ny")]);
+    }
 
     #[test]
     fn launchd_escapes_xml() {
