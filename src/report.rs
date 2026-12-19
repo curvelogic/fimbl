@@ -1,46 +1,78 @@
-//! Report items (info and warn) for unexpected modifications and
-//! other conditions.
+//! Findings: what fimbl reports about the files it checks.
 
-use std::path::PathBuf;
+use crate::escape::escape;
+use std::fmt;
+use std::path::{Path, PathBuf};
 
-/// A report item that may represent unexpected file system
-/// modification or other concerning situation.
-#[allow(clippy::enum_variant_names)]
-pub enum ReportItem {
-    /// The file exists (unexpectedly) and is not tolerated
-    FileAlreadyTracked { path: PathBuf },
-    /// The file is missing (unexpectedly) from the database
-    FileNotTracked { path: PathBuf },
-    /// The file contents have changed
-    FileContentChanged { path: PathBuf },
-    /// The filename is not supported
-    FileNameNotSupported { path: PathBuf },
-    /// File is (now) a directory
-    FileIsDirectory { path: PathBuf },
+/// One thing fimbl found that the user should know about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Finding {
+    /// The path differs from its accepted fingerprint in these respects
+    Changed {
+        path: PathBuf,
+        what: Vec<&'static str>,
+    },
+    /// A tracked path no longer exists
+    Missing { path: PathBuf },
+    /// A tracked folder has an entry it did not have
+    NewInFolder { path: PathBuf },
+    /// A tracked folder has lost an entry
+    GoneFromFolder { path: PathBuf },
+    /// The path is not tracked
+    NotTracked { path: PathBuf },
+    /// The path is already tracked (and `--tolerant` was not given)
+    AlreadyTracked { path: PathBuf },
+    /// A socket, FIFO or device
+    Unsupported { path: PathBuf },
+    /// fimbl could not check the path
+    Error { path: PathBuf, message: String },
 }
 
-impl std::fmt::Display for ReportItem {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Finding {
+    /// Errors mean fimbl could not do its job; everything else is
+    /// something it found.
+    pub fn is_error(&self) -> bool {
+        matches!(self, Finding::Error { .. })
+    }
+
+    pub fn path(&self) -> &Path {
         match self {
-            ReportItem::FileAlreadyTracked { path } => {
-                write!(f, "file already exists: {}", path.display())
-            }
-            ReportItem::FileContentChanged { path } => {
-                write!(f, "file content changed: {}", path.display())
-            }
-            ReportItem::FileNameNotSupported { path } => {
-                write!(
-                    f,
-                    "file ignored - unsupported file name: {}",
-                    path.display()
-                )
-            }
-            ReportItem::FileNotTracked { path } => {
-                write!(f, "file is untracked: {}", path.display())
-            }
-            ReportItem::FileIsDirectory { path } => {
-                write!(f, "file is (now) a directory: {}", path.display())
-            }
+            Finding::Changed { path, .. }
+            | Finding::Missing { path }
+            | Finding::NewInFolder { path }
+            | Finding::GoneFromFolder { path }
+            | Finding::NotTracked { path }
+            | Finding::AlreadyTracked { path }
+            | Finding::Unsupported { path }
+            | Finding::Error { path, .. } => path,
         }
+    }
+}
+
+impl fmt::Display for Finding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let path = escape(self.path().as_os_str());
+        match self {
+            Finding::Changed { what, .. } => write!(f, "changed: {path} ({})", what.join(", ")),
+            Finding::Missing { .. } => write!(f, "missing: {path}"),
+            Finding::NewInFolder { .. } => write!(f, "new in folder: {path}"),
+            Finding::GoneFromFolder { .. } => write!(f, "gone from folder: {path}"),
+            Finding::NotTracked { .. } => write!(f, "not tracked: {path}"),
+            Finding::AlreadyTracked { .. } => write!(f, "already tracked: {path}"),
+            Finding::Unsupported { .. } => write!(f, "unsupported file type: {path}"),
+            Finding::Error { message, .. } => write!(f, "error: {path}: {message}"),
+        }
+    }
+}
+
+/// The process exit code for a set of findings: 0 when there are none,
+/// 2 if fimbl could not check something, otherwise 1.
+pub fn exit_code(findings: &[Finding]) -> i32 {
+    if findings.iter().any(Finding::is_error) {
+        2
+    } else if findings.is_empty() {
+        0
+    } else {
+        1
     }
 }
