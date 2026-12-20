@@ -4,8 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-  release:
-    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -39,58 +37,3 @@ jobs:
             target
           key: ${{ matrix.os }}-test-${{ hashFiles('Cargo.lock') }}
       - run: cargo test
-
-  build:
-    name: Build ${{ matrix.target }}
-    if: github.event_name == 'release'
-    needs: [lint, test]
-    strategy:
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-          - os: macos-latest
-            target: aarch64-apple-darwin
-          - os: macos-latest
-            target: x86_64-apple-darwin
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-      - name: Check the release tag matches Cargo.toml
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          test "$version" = "${GITHUB_REF_NAME#v}" || {
-            echo "tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
-            exit 1
-          }
-      - run: cargo build --release --locked --target ${{ matrix.target }}
-      - name: Package
-        run: |
-          name=fimbl-${{ matrix.target }}-$GITHUB_REF_NAME
-          strip target/${{ matrix.target }}/release/fimbl || true
-          tar -czf "$name.tgz" -C target/${{ matrix.target }}/release fimbl
-          shasum -a 256 "$name.tgz" > "$name.tgz.sha256"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: fimbl-${{ matrix.target }}
-          path: fimbl-*.tgz*
-
-  upload:
-    name: Attach binaries to the release
-    needs: [build]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          merge-multiple: true
-      - name: Upload
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" fimbl-*.tgz* --clobber --repo "$GITHUB_REPOSITORY"
